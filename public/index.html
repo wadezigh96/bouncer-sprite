@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>BOUNCER — No token, no entry</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; font-family: system-ui, sans-serif; background: #0d0a0c; color: #f3e9e2; }
+  .rope { height: 6px; background: repeating-linear-gradient(45deg, #7a1f2b 0 14px, #5c1620 14px 28px); }
+  main { max-width: 720px; margin: 0 auto; padding: 28px 18px 60px; }
+  h1 { font-size: 42px; letter-spacing: 2px; margin: 10px 0 2px; }
+  .tag { color: #d9a441; margin: 0 0 24px; }
+  section { background: #171216; border: 1px solid #2c232a; border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+  h2 { font-size: 15px; text-transform: uppercase; letter-spacing: 1px; color: #cbb9a8; margin: 0 0 10px; }
+  label { display: block; font-size: 13px; color: #a8978a; margin: 8px 0 4px; }
+  input, textarea, select { width: 100%; box-sizing: border-box; background: #0d0a0c; color: #f3e9e2; border: 1px solid #3a2f37; border-radius: 8px; padding: 9px; }
+  button { background: #7a1f2b; color: #fff; border: 0; border-radius: 8px; padding: 10px 16px; cursor: pointer; font-weight: 600; margin-top: 10px; }
+  button.gold { background: #d9a441; color: #1a1206; }
+  .verdict { font-weight: 800; letter-spacing: 1px; }
+  .denied { color: #ff6b6b; } .admitted { color: #7be495; }
+  pre { white-space: pre-wrap; word-break: break-all; background: #0d0a0c; border-radius: 8px; padding: 10px; font-size: 12px; }
+  .row { display: flex; gap: 10px; } .row > div { flex: 1; }
+  #countdown { color: #d9a441; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<div class="rope"></div>
+<main>
+  <h1>BOUNCER</h1>
+  <p class="tag">A personal agent with a bouncer. <b>No token, no entry.</b></p>
+
+  <section>
+    <h2>1 · Try the door (no pass)</h2>
+    <label>Ask the agent something</label>
+    <textarea id="q1" rows="2">What do my notes say about the launch plan?</textarea>
+    <button onclick="ask('')">Ask without a pass</button>
+    <div id="out1"></div>
+  </section>
+
+  <section>
+    <h2>2 · Owner: issue a pass</h2>
+    <label>Owner password</label>
+    <input id="pw" type="password" placeholder="OWNER_PASSWORD" />
+    <div class="row">
+      <div>
+        <label>Guest name</label>
+        <input id="sub" value="friend" />
+      </div>
+      <div>
+        <label>Pass lasts (seconds)</label>
+        <input id="ttl" type="number" value="300" min="5" max="3600" />
+      </div>
+    </div>
+    <label>Scopes</label>
+    <label><input type="checkbox" class="scope" value="chat" checked style="width:auto" /> chat</label>
+    <label><input type="checkbox" class="scope" value="notes:read" checked style="width:auto" /> notes:read</label>
+    <button class="gold" onclick="issue()">Issue pass</button>
+    <span id="countdown"></span>
+    <pre id="tokenOut" style="display:none"></pre>
+  </section>
+
+  <section>
+    <h2>3 · Use the pass</h2>
+    <label>Your question</label>
+    <textarea id="q2" rows="2">What do my notes say about the launch plan?</textarea>
+    <button onclick="ask(currentToken)">Ask with my pass</button>
+    <div id="out2"></div>
+  </section>
+
+  <section>
+    <h2>Owner: stock the memory</h2>
+    <label>Add a note (uses the same owner password)</label>
+    <textarea id="noteText" rows="2">The launch plan: ship the beta on Friday, announce on X, keep the demo video under two minutes.</textarea>
+    <button onclick="addNote()">Add note</button>
+    <div id="noteOut"></div>
+  </section>
+
+  <p style="color:#8a7a6e;font-size:13px">Passes are Ed25519-signed capability tokens: scoped, expiring, fail-closed.
+  Verify one yourself against <a href="/pubkey" style="color:#d9a441">the bouncer's public key</a>.</p>
+</main>
+<script>
+  let currentToken = "";
+  let expiryTimer = null;
+
+  async function post(path, body, headers = {}) {
+    const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+    return res.json();
+  }
+  function ownerHeaders() { return { "x-owner-password": document.getElementById("pw").value }; }
+
+  async function issue() {
+    const scopes = [...document.querySelectorAll(".scope:checked")].map((c) => c.value);
+    const data = await post("/issue", { sub: document.getElementById("sub").value, scopes, ttlSeconds: document.getElementById("ttl").value }, ownerHeaders());
+    const out = document.getElementById("tokenOut");
+    if (!data.ok) { out.style.display = "block"; out.textContent = "Owner password rejected."; return; }
+    currentToken = data.token;
+    out.style.display = "block";
+    out.textContent = data.token;
+    const cd = document.getElementById("countdown");
+    clearInterval(expiryTimer);
+    expiryTimer = setInterval(() => {
+      const left = data.payload.exp - Math.floor(Date.now() / 1000);
+      cd.textContent = left > 0 ? ` · pass expires in ${left}s` : " · pass EXPIRED — try the door again";
+      if (left <= 0) clearInterval(expiryTimer);
+    }, 500);
+  }
+
+  async function ask(token) {
+    const first = token === "";
+    const q = document.getElementById(first ? "q1" : "q2").value;
+    const out = document.getElementById(first ? "out1" : "out2");
+    out.innerHTML = "<p>Checking your pass…</p>";
+    const data = await post("/ask", { token, message: q });
+    if (data.ok) {
+      out.innerHTML = `<p class="verdict admitted">ADMITTED</p><p>${data.reply}</p>`;
+    } else {
+      out.innerHTML = `<p class="verdict denied">DENIED (${data.reason})</p><p>“${data.bouncer}”</p>`;
+    }
+  }
+
+  async function addNote() {
+    const data = await post("/notes", { text: document.getElementById("noteText").value }, ownerHeaders());
+    document.getElementById("noteOut").innerHTML = data.ok ? "<p>Note stocked.</p>" : "<p>Owner password rejected.</p>";
+  }
+</script>
+</body>
+</html>
