@@ -52,15 +52,18 @@ export function searchNotes(query) {
 // ---------- Sprites gateway discovery ----------
 
 let gatewayCache = null;
+let gatewayCacheAt = 0;
 async function discoverGateway() {
-  if (gatewayCache) return gatewayCache;
+  const now = Date.now();
+  if (gatewayCache && now - gatewayCacheAt < 60_000) return gatewayCache;
   try {
     const res = await fetch("https://api.sprites.dev/v1/gateway/list");
-    if (!res.ok) return null;
+    if (!res.ok) return gatewayCache;
     gatewayCache = await res.json();
+    gatewayCacheAt = now;
     return gatewayCache;
   } catch {
-    return null;
+    return gatewayCache;
   }
 }
 
@@ -81,7 +84,7 @@ export async function chatCompletion(messages) {
   // Preferred path on a Sprite: OpenRouter through the connector gateway.
   const gateway = await discoverGateway();
   const conn = gateway && findConnection(gateway, "openrouter");
-  const connBase = conn?.base_url || conn?.url || conn?.gateway_url;
+  const connBase = conn?.gateway_base_url || conn?.base_url || conn?.url || conn?.gateway_url;
   if (connBase) {
     const res = await fetch(`${connBase.replace(/\/$/, "")}/v1/chat/completions`, {
       method: "POST",
